@@ -367,6 +367,16 @@
       "id": "96",
       "place_number": "FRS-4E96",
       "vehicle_type": "BAÚ"
+    },
+    {
+      "id": "88",
+      "place_number": "FRS-4E96",
+      "vehicle_type": "BAÚ"
+    },
+    {
+      "id": "85",
+      "place_number": "OOM-9366",
+      "vehicle_type": "BAÚ GRANDE COM JULIETA"
     }
   ]
 }
