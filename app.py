@@ -23,7 +23,10 @@ NUMERIC = {"collected", "quantity", "amount"}
 FILTERS = ["branch", "state", "city", "plate", "driver", "transporter", "origin", "product", "service"]
 PLATE_RAW = "regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g')"
 PLATE_SQL = "CASE WHEN regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') ~ '^[A-Z]{3}[0-9]{4}$' THEN substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),1,4)||translate(substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),5,1),'0123456789','ABCDEFGHIJ')||substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),6,2) ELSE regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') END"
-TYPE_SQL = "CASE WHEN r.vehicle_id IN ('86','98') OR ("+PLATE_SQL+")='RWE2C57' THEN 'HIDRO' ELSE COALESCE(NULLIF(fc.vehicle_type,''),NULLIF(fi.vehicle_type,''),NULLIF(fp.vehicle_type,'Não classificado'),NULLIF(f.vehicle_type,''),'Não classificado') END"
+def valid_type_sql(expr):
+    return "CASE WHEN UPPER(TRIM(COALESCE("+expr+",''))) NOT LIKE '%/%' AND (UPPER("+expr+") LIKE 'BAÚ%' OR UPPER("+expr+") LIKE 'BAU%' OR UPPER("+expr+") LIKE 'HIDRO%' OR UPPER("+expr+") LIKE 'GRANELEIRO%' OR UPPER("+expr+") LIKE 'ROLLON%' OR UPPER("+expr+") LIKE 'ROLL ON%') THEN "+expr+" END"
+
+TYPE_SQL = "CASE WHEN r.vehicle_id IN ('86','98') OR ("+PLATE_SQL+")='RWE2C57' OR f.plate='RWE2C57' THEN 'HIDRO' ELSE COALESCE("+",".join(valid_type_sql(x) for x in ("fc.vehicle_type","fi.vehicle_type","fp.vehicle_type","f.vehicle_type"))+",'Não classificado') END"
 FAMILY_SQL = "CASE WHEN UPPER("+TYPE_SQL+") LIKE 'BAÚ%' OR UPPER("+TYPE_SQL+") LIKE 'BAU%' THEN 'BAÚ' WHEN UPPER("+TYPE_SQL+") LIKE 'HIDRO%' THEN 'HIDRO' WHEN UPPER("+TYPE_SQL+") LIKE 'GRANELEIRO%' THEN 'GRANELEIRO' WHEN UPPER("+TYPE_SQL+") LIKE 'ROLLON%' OR UPPER("+TYPE_SQL+") LIKE 'ROLL ON%' THEN 'ROLLON' ELSE 'Não classificado' END"
 DIMS = {
     "city": "COALESCE(NULLIF(r.city,''),'Não identificada')",
@@ -35,8 +38,8 @@ DIMS = {
     "origin": "COALESCE(NULLIF(r.origin,''),'Não identificada')",
     "product": "COALESCE(NULLIF(r.product,''),'Não identificado')",
     "service": "COALESCE(NULLIF(r.service,''),'Não identificado')",
-    "plate": "COALESCE(NULLIF(("+PLATE_SQL+"),''),'Sem vínculo')",
-    "vehicle_type": "COALESCE(NULLIF(fc.vehicle_type,''),'Não classificado')",
+    "plate": "COALESCE(NULLIF(("+PLATE_SQL+"),''),NULLIF(f.plate,''),'Sem vínculo')",
+    "vehicle_type": TYPE_SQL,
     "driver": "COALESCE(NULLIF(r.driver,''),'Sem vínculo')",
     "transporter": "CASE (CASE WHEN r.transporter IN ('1','2','3','6') THEN '6' ELSE r.transporter END) WHEN '5' THEN '5 · ECOSUPPLY RECICLADORA LTDA.' WHEN '6' THEN '6 · ECOSUPPLY RECICLADORA DO NORTE LTDA.' ELSE COALESCE(NULLIF(r.transporter,''),'Sem vínculo') END",
 }
@@ -130,7 +133,7 @@ def conditions():
 
 def base_query(where):
     return (" FROM revenue r LEFT JOIN fleet f ON r.vehicle_id=f.vehicle_id"
-            " LEFT JOIN fleet_plates fp ON ("+PLATE_SQL+")=fp.plate"
+            " LEFT JOIN fleet_plates fp ON COALESCE(NULLIF(("+PLATE_SQL+"),''),f.plate)=fp.plate"
             " LEFT JOIN fleet_cost_types fc ON fc.plate=COALESCE(NULLIF(("+PLATE_SQL+"),''),f.plate)"
             " LEFT JOIN fleet_cost_types fi ON fi.plate=f.plate"
             " LEFT JOIN regions rg ON UPPER(TRIM(r.city))=rg.city AND UPPER(TRIM(r.state))=rg.state"
@@ -282,7 +285,7 @@ def revenue_types():
     template=head+"""<header><h1>Faturamento por tipo</h1><div>Origem da receita e modalidade operacional por filial</div></header><main>
     <section><form class="filters"><input name="year" value="{{year}}" size="5"><select name="month"><option value="">Todos os meses</option>{% for m in months %}<option value="{{m}}" {{'selected' if args.get('month')==m else ''}}>{{m}}</option>{% endfor %}</select>{% for k,values in options.items() %}<select name="{{k}}"><option value="">{{labels[k]}}: todos</option>{% for v in values %}<option value="{{v}}" {{'selected' if args.get(k)==v else ''}}>{{v}}</option>{% endfor %}</select>{% endfor %}<button>Aplicar filtros</button></form></section>
     <section><h2>Faturamento mensal por origem — {{year}}</h2><form method="get">{% for k,v in args.items() if k!='tipo' %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}<select name="tipo" onchange="this.form.submit()">{% for o in ['Todas']+origins %}<option {{'selected' if o==selected else ''}}>{{o}}</option>{% endfor %}</select></form><p><span style="color:#2466ad">■ Cuiabá</span> &nbsp; <span style="color:#169875">■ Sinop</span></p><div style="overflow-x:auto"><div class="monthly-chart" style="padding-top:30px">{% for m,vs in monthly %}<div class="month-col"><div class="month-track" style="gap:3px">{% for v in vs %}{% set color=['#2466ad','#169875'][loop.index0] %}<div class="month-fill" title="{{money(v)}}" style="position:relative;width:46%;background:{{color}};height:{{100*(v|float)/peak if v>0 else 0}}%;overflow:visible">{% if v %}<span style="position:absolute;bottom:calc(100% + {{3 if loop.first else 16}}px);left:50%;transform:translateX(-50%);white-space:nowrap;font-size:9px;color:{{color}};font-weight:700">{{money(v)}}</span>{% endif %}</div>{% endfor %}</div><b>{{['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][loop.index0]}}</b></div>{% endfor %}</div></div><small>Gráfico mensal: Cuiabá e Sinop. Seletor de origem afeta somente este gráfico.</small></section>
-    <section><h2>Faturamento mensal por tipo de caminhão</h2><div class="filters"><select id="efi-branch"><option value="">Geral</option>{% for b in branches %}<option>{{b}}</option>{% endfor %}</select><select id="efi-mode"><option value="money">Receita (R$)</option><option value="pct">Participação (%)</option></select></div><div id="efi-kpis" class="metrics"></div><div id="efi-legend" class="filters"></div><div style="overflow:auto"><svg id="efi-stack" viewBox="0 0 1000 340" style="width:100%;min-width:700px"></svg></div><h2>Detalhamento mensal por modalidade</h2><div style="overflow:auto"><table id="efi-month-table" style="white-space:nowrap"></table></div><h2>Comparativo mensal por filial</h2><select id="efi-type"><option value="">Todas as modalidades</option>{% for a in activities %}<option>{{a}}</option>{% endfor %}</select><div style="overflow:auto"><svg id="efi-lines" viewBox="0 0 1000 300" style="width:100%;min-width:700px"></svg></div><small>Meses sem registros não representam faturamento confirmado igual a zero. Percentuais indisponíveis quando houver valores negativos.</small><script id="efi-data" type="application/json">{{chart_rows|tojson}}</script><script src="/static/revenue-types.js?v=3" defer></script></section>
+    <section><h2>Faturamento mensal por tipo de caminhão</h2><div class="filters"><select id="efi-branch"><option value="">Geral</option>{% for b in branches %}<option>{{b}}</option>{% endfor %}</select><select id="efi-mode"><option value="money">Receita (R$)</option><option value="pct">Participação (%)</option></select></div><div id="efi-kpis" class="metrics"></div><div id="efi-legend" class="filters"></div><div style="overflow:auto"><svg id="efi-stack" viewBox="0 0 1000 340" style="width:100%;min-width:700px"></svg></div><h2>Detalhamento mensal por modalidade</h2><div style="overflow:auto"><table id="efi-month-table" style="white-space:nowrap"></table></div><h2>Comparativo mensal por filial</h2><select id="efi-type"><option value="">Todas as modalidades</option>{% for a in activities %}<option>{{a}}</option>{% endfor %}</select><div style="overflow:auto"><svg id="efi-lines" viewBox="0 0 1000 300" style="width:100%;min-width:700px"></svg></div><small>Meses sem registros não representam faturamento confirmado igual a zero. Percentuais indisponíveis quando houver valores negativos.</small><script id="efi-data" type="application/json">{{chart_rows|tojson}}</script><script src="/static/revenue-types.js?v=4" defer></script></section>
     <section><h2>Composição por filial</h2>{% for b in branches %}{% set j=loop.index0 %}<h3>{{b}} — {{money(totals[j])}}</h3>{% for o,vs in matrix %}<div class="barrow"><span>{{o}}</span><b>{{money(vs[j])}} · {{'%.1f'|format(100*vs[j]/totals[j]) if totals[j] else '0'}}%</b></div><div class="barbg"><div class="bar" style="background:{{['#2466ad','#169875','#e5a143','#8996a3'][loop.index0]}};width:{{[100,[0,100*vs[j]/totals[j] if totals[j]>0 else 0]|max]|min}}%"></div></div>{% endfor %}{% endfor %}</section>
     {% for title,table in [('Matriz por origem',matrix),('Faturamento por modalidade — receita operacional por caminhão',detail)] %}<section><h2>{{title}}</h2><div style="overflow-x:auto"><table><tr><th>Tipo</th>{% for b in branches %}<th>{{b}}</th>{% endfor %}<th>Total</th></tr>{% for k,vs in table %}<tr><td>{% if k in ["Placa terceira","Operacional — Não classificado"] %}<a href="{{url_for('audit_modality',kind='origin' if k=='Placa terceira' else 'vehicle',**audit_args)}}">{{k}}</a>{% else %}{{k}}{% endif %}</td>{% for v in vs %}<td>{{money(v)}}</td>{% endfor %}<td><b>{{money(vs|sum)}}</b></td></tr>{% endfor %}<tr><th>Total</th>{% for v in totals %}<th>{{money(v)}}</th>{% endfor %}<th>{{money(totals|sum)}}</th></tr></table></div></section>{% endfor %}
     <section><h2>Comparação por modalidade operacional</h2>{% for k,vs in detail %}<h3>{{k}}</h3>{% for v in vs[:2] %}<div class="barrow"><span>{{branches[loop.index0]}}</span><b>{{money(v)}}</b></div><div class="barbg"><div class="bar" style="width:{{100*(v|float|abs)/detail_peak}}%;background:{{'#2466ad' if loop.first else '#169875'}}"></div></div>{% endfor %}{% endfor %}<small>Coleta e serviço com agendamento e placa classificados pelo caminhão; venda e serviço sem vínculo permanecem separados. A matriz por origem preserva a classificação original. Valores negativos mantidos nas tabelas; comprimento das barras representa magnitude.</small></section></main></body></html>"""
@@ -296,7 +299,27 @@ def audit_modality():
     condition=origin+" NOT IN ('VENDA','COLETA','SERVIÇO','SERVICO')" if kind=="origin" else "("+origin+"='COLETA' OR ("+origin+" IN ('SERVIÇO','SERVICO') AND COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>''))) AND ("+FAMILY_SQL+")='Não classificado'"
     with engine.connect() as db:
         rows=db.execute(text("SELECT r.billing_id,r.bm_id,r.branch,r.client,r.origin,r.service,r.plate,r.vehicle_id,f.plate,f.vehicle_type,fp.vehicle_type,fc.vehicle_type,fi.vehicle_type,r.schedule_id,r.amount"+base_query(where)+" AND "+condition+" ORDER BY r.amount DESC"),params).all()
-    return render_template_string("""<meta charset="utf-8"><h1>Auditoria de modalidades</h1><a href="/faturamento-tipo">Voltar</a><p>{{rows|length}} itens — {{money(total)}}</p><table border="1" cellpadding="6"><tr>{% for h in ['Faturamento','BM','Filial','Cliente','Origem','Serviço','Placa original','ID veículo','Placa cadastro','Tipo por ID','Tipo por placa','Tipo custos por placa','Tipo custos por ID','Agendamento','Valor'] %}<th>{{h}}</th>{% endfor %}</tr>{% for row in rows %}<tr>{% for v in row %}<td>{{money(v) if loop.last else v or '—'}}</td>{% endfor %}</tr>{% endfor %}</table>""",rows=rows,total=sum(r[-1] or 0 for r in rows),money=money)
+    return render_template_string("""<meta charset="utf-8"><h1>Auditoria de modalidades</h1><a href="/faturamento-tipo">Voltar</a><p>{{rows|length}} itens — {{money(total)}}</p>{% if kind=='vehicle' %}<button id="retry">Consultar veículos pendentes no SISGR</button><pre id="progress"></pre><script>document.getElementById('retry').onclick=async function(){this.disabled=true;const ids={{ids|tojson}},p=document.getElementById('progress');for(let i=0;i<ids.length;i++){try{let r=await fetch('/auditoria/veiculos/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ids[i]})}),j=await r.json();p.textContent+=(i+1)+'/'+ids.length+' ID '+ids[i]+': '+(j.error||j.plate+' '+j.tipo)+'\\n'}catch(e){p.textContent+=String(e)+'\\n'}}this.disabled=false;};</script>{% endif %}<table border="1" cellpadding="6"><tr>{% for h in ['Faturamento','BM','Filial','Cliente','Origem','Serviço','Placa original','ID veículo','Placa cadastro','Tipo por ID','Tipo por placa','Tipo custos por placa','Tipo custos por ID','Agendamento','Valor'] %}<th>{{h}}</th>{% endfor %}</tr>{% for row in rows %}<tr>{% for v in row %}<td>{{money(v) if loop.last else v or '—'}}</td>{% endfor %}</tr>{% endfor %}</table>""",rows=rows,total=sum(r[-1] or 0 for r in rows),money=money,kind=kind,ids=sorted({str(r[7]) for r in rows if r[7]}))
+
+@app.post("/auditoria/veiculos/reprocessar")
+def reprocess_vehicle():
+    from sisgr_sync import Client
+    vid=str((request.get_json(silent=True) or {}).get("id",""))
+    if not vid.isdigit(): return jsonify(error="ID inválido"),400
+    with engine.connect() as db:
+        exists=db.execute(text("SELECT 1 FROM revenue WHERE vehicle_id=:id LIMIT 1"),{"id":vid}).scalar()
+    if not exists: return jsonify(error="ID não encontrado"),404
+    try:
+        v=Client().detail("vehicles",vid)
+        plate=norm_plate(v.get("place_number") or v.get("placa") or v.get("plate"))
+        if not plate: raise ValueError("SISGR não retornou placa")
+        t=v.get("vehicle_type") or v.get("tipoVeiculo") or {}
+        kind=str((t.get("name") or t.get("nome") or "") if isinstance(t,dict) else t)
+        with engine.begin() as db:
+            db.execute(text("INSERT INTO fleet(vehicle_id,plate,vehicle_type) VALUES(:id,:plate,:kind) ON CONFLICT(vehicle_id) DO UPDATE SET plate=excluded.plate,vehicle_type=CASE WHEN fleet.vehicle_type='' OR fleet.vehicle_type='Não classificado' OR fleet.vehicle_type LIKE '%/%' THEN excluded.vehicle_type ELSE fleet.vehicle_type END"),{"id":vid,"plate":plate,"kind":kind})
+        return jsonify(plate=plate,tipo=kind)
+    except Exception as e:
+        return jsonify(error=str(e)),502
 
 @app.get("/residuos-servicos")
 def categories():
