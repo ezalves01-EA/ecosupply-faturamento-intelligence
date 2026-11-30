@@ -36,7 +36,7 @@
     {
       "id": "111",
       "place_number": "BWI-2594",
-      "vehicle_type": "ROLLON"
+      "vehicle_type": "ROLLON COM JULIETA"
     },
     {
       "id": "104",
@@ -382,6 +382,16 @@
       "id": "98",
       "place_number": "RWE-2C57",
       "vehicle_type": "HIDRO"
+    },
+    {
+      "id": "110",
+      "place_number": "BWI-2594",
+      "vehicle_type": "ROLLON COM JULIETA"
+    },
+    {
+      "id": "91",
+      "place_number": "HTP-0B71",
+      "vehicle_type": "BAÚ"
     }
   ]
 }
