@@ -61,7 +61,7 @@
     {
       "id": "60",
       "place_number": "FGT-7J46",
-      "vehicle_type": "GRANELEIRO/BAU"
+      "vehicle_type": "BAÚ"
     },
     {
       "id": "53",
@@ -71,7 +71,7 @@
     {
       "id": "61",
       "place_number": "GEX-8H01",
-      "vehicle_type": "GRANELEIRO/BAU"
+      "vehicle_type": "GRANELEIRO"
     },
     {
       "id": "47",
@@ -311,7 +311,7 @@
     {
       "id": "76",
       "place_number": "SJL-3C64",
-      "vehicle_type": "GRANELEIRO/BAU"
+      "vehicle_type": "GRANELEIRO"
     },
     {
       "id": "92",
