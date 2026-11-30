@@ -377,6 +377,11 @@
       "id": "85",
       "place_number": "OOM-9366",
       "vehicle_type": "BAÚ GRANDE COM JULIETA"
+    },
+    {
+      "id": "98",
+      "place_number": "RWE-2C57",
+      "vehicle_type": "HIDRO"
     }
   ]
 }
