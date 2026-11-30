@@ -377,6 +377,42 @@ def reprocess_city():
         except Exception as exc:
             return jsonify(status="erro",tipo=type(exc).__name__),502
 
+def franchise_summary(bid):
+    with engine.connect() as db:
+        rows=db.execute(text("SELECT r.bm_id,"+DIMS["plate"]+","+TYPE_SQL+",r.vehicle_id,r.schedule_id,r.unit,r.collected,r.amount,r.item_id,r.service"+base_query("r.billing_id=:id")+" ORDER BY r.bm_id,r.item_id"),{"id":bid}).all()
+    groups={}
+    total=Decimal(0);allocated=Decimal(0);unlinked=Decimal(0);parts=0
+    for bm,plate,kind,vid,sid,unit,volume,amount,item,service in rows:
+        if "FRANQUIA" not in (service or "").upper():continue
+        amount=amount or Decimal(0)
+        total+=amount
+        is_part="-rateio-" in item
+        parts+=int(is_part)
+        linked=bool(vid and plate!="Sem vínculo" and sid)
+        if linked:allocated+=amount
+        else:unlinked+=amount
+        key=(plate if linked else "Sem vínculo",kind if linked else "Não classificado")
+        g=groups.setdefault(key,{"plate":key[0],"type":key[1],"amount":Decimal(0),"volumes":{},"schedules":set()})
+        g["amount"]+=amount
+        if sid:g["schedules"].add((bm,sid))
+    for bm,plate,kind,vid,sid,unit,volume,amount,item,service in rows:
+        if "FRANQUIA" in (service or "").upper() or not volume:continue
+        for g in groups.values():
+            if (bm,sid) in g["schedules"] and plate==g["plate"]:
+                u=unit or "?"
+                g["volumes"][u]=g["volumes"].get(u,Decimal(0))+volume
+    detail=[]
+    for g in groups.values():
+        detail.append({"plate":g["plate"],"type":g["type"],"volume":" / ".join(number(v)+" "+u for u,v in sorted(g["volumes"].items())) or "—","percent":number(g["amount"]*100/total) if total else "—","amount":money(g["amount"])})
+    return {"parcelas":parts,"caminhoes":len({g["plate"] for g in groups.values() if g["plate"]!="Sem vínculo"}),"total_rateado":money(allocated),"sem_vinculo":money(unlinked),"total_franquia":money(total),"detail":detail}
+
+@app.get("/auditoria/franquias/detalhe")
+def franchise_detail():
+    bid=request.args.get("id","")
+    if not bid.isdigit():return "ID inválido",400
+    result=franchise_summary(bid)
+    return render_template_string("""<meta charset="utf-8"><h1>Faturamento {{bid}}</h1><p>{{r.parcelas}} parcelas — {{r.caminhoes}} caminhões — {{r.total_rateado}} vinculados — {{r.sem_vinculo}} sem vínculo</p><p>Total franquia: {{r.total_franquia}}</p><table border="1" cellpadding="7"><tr><th>Placa</th><th>Tipo</th><th>Volume operacional associado</th><th>% receita</th><th>Receita atribuída</th></tr>{% for d in r.detail %}<tr><td>{{d.plate}}</td><td>{{d.type}}</td><td>{{d.volume}}</td><td>{{d.percent}}%</td><td>{{d.amount}}</td></tr>{% endfor %}</table><p>Volume das coletas associadas, não volume adicional da franquia.</p><a href="/auditoria/franquias">Voltar</a>""",bid=bid,r=result)
+
 @app.get("/auditoria/franquias")
 def franchise_audit():
     where,params,year=conditions()
@@ -384,7 +420,7 @@ def franchise_audit():
     extra=" AND ("+FAMILY_SQL+")='Não classificado'" if pending else ""
     with engine.connect() as db:
         rows=db.execute(text("SELECT r.billing_id,COUNT(*),SUM(r.amount)"+base_query(where)+" AND UPPER(COALESCE(r.service,'')) LIKE '%FRANQUIA%' AND r.item_id NOT LIKE '%-rateio-%' "+extra+" GROUP BY 1 ORDER BY 1"),params).all()
-    return render_template_string("""<meta charset="utf-8"><h1>Reprocessamento de franquias</h1><a href="/faturamento-tipo">Voltar</a><form><label>Ano <input name="year" value="{{year}}"></label><label>Mês <input name="month" value="{{month}}" placeholder="01 a 12"></label><select name="scope"><option value="pending" {% if pending %}selected{% endif %}>Somente franquias não classificadas</option><option value="all" {% if not pending %}selected{% endif %}>Todas as franquias antigas</option></select><button>Filtrar</button></form><p>{{ids|length}} faturamentos candidatos — {{money(total)}} em itens de franquia.</p><p>Processamento sequencial. Mantenha esta página aberta. Faturamentos com falhas permanecem intactos.</p><button id="start">Reprocessar franquias</button> <button id="pause">Pausar</button><progress id="bar" max="{{ids|length or 1}}" value="0"></progress><p id="status"></p><pre id="log" style="white-space:pre-wrap"></pre><script>const ids={{ids|tojson}};let pos=0,run=false,busy=false,ok=0,fail=0;const el=id=>document.getElementById(id);el('pause').onclick=()=>{run=false};el('start').onclick=async()=>{if(busy)return;busy=true;run=true;el('start').disabled=true;while(run&&pos<ids.length){let id=ids[pos];try{let r=await fetch('/auditoria/franquias/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}),j=await r.json();if(j.status==='gravado'||j.status==='ignorado')ok++;else fail++;el('log').textContent+=id+' '+j.status+' '+(j.parcelas===undefined?'':j.parcelas+' parcelas; '+j.sem_veiculo+' sem veículo')+' '+(j.status==='pendente'?JSON.stringify(j.audit):j.tipo||'')+'\\n'}catch(e){fail++;el('log').textContent+=id+' '+String(e)+'\\n'}pos++;el('bar').value=pos;el('status').textContent=pos+'/'+ids.length+' | concluídos '+ok+' | falhas '+fail;}busy=false;el('start').disabled=false;};</script>""",ids=[str(r[0]) for r in rows],total=sum(r[2] or 0 for r in rows),money=money,year=year,pending=pending,month=request.args.get("month",""))
+    return render_template_string("""<meta charset="utf-8"><h1>Reprocessamento de franquias</h1><a href="/faturamento-tipo">Voltar</a><form><label>Ano <input name="year" value="{{year}}"></label><label>Mês <input name="month" value="{{month}}" placeholder="01 a 12"></label><select name="scope"><option value="pending" {% if pending %}selected{% endif %}>Somente franquias não classificadas</option><option value="all" {% if not pending %}selected{% endif %}>Todas as franquias antigas</option></select><button>Filtrar</button></form><p>{{ids|length}} faturamentos candidatos — {{money(total)}} em itens de franquia.</p><p>Processamento sequencial. Mantenha esta página aberta. Faturamentos com falhas permanecem intactos.</p><button id="start">Reprocessar franquias</button> <button id="pause">Pausar</button><progress id="bar" max="{{ids|length or 1}}" value="0"></progress><p id="status"></p><form action="/auditoria/franquias/detalhe" target="_blank"><input name="id" placeholder="ID faturamento" required><button>Consultar rateio já gravado</button></form><div id="details"></div><pre id="log" style="white-space:pre-wrap"></pre><script>const ids={{ids|tojson}};let pos=0,run=false,busy=false,ok=0,fail=0;const el=id=>document.getElementById(id);el('pause').onclick=()=>{run=false};el('start').onclick=async()=>{if(busy)return;busy=true;run=true;el('start').disabled=true;while(run&&pos<ids.length){let id=ids[pos];try{let r=await fetch('/auditoria/franquias/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}),j=await r.json();if(j.status==='gravado'||j.status==='ignorado')ok++;else fail++;if(j.status==='gravado'){let d=document.createElement('details'),h=document.createElement('summary');h.textContent=id+' — '+j.parcelas+' parcelas — '+j.caminhoes+' caminhões — '+j.total_rateado+' vinculados — '+j.sem_vinculo+' sem vínculo';d.append(h);for(let x of j.detail){let p=document.createElement('p');p.textContent=[x.plate,x.type,x.volume,x.percent+'%',x.amount].join(' | ');d.append(p)}el('details').append(d)}el('log').textContent+=id+' '+j.status+' '+(j.parcelas===undefined?'':j.parcelas+' parcelas — '+j.caminhoes+' caminhões — '+j.total_rateado+' vinculados — '+j.sem_vinculo+' sem vínculo')+' '+(j.status==='pendente'?JSON.stringify(j.audit):j.tipo||'')+'\\n'}catch(e){fail++;el('log').textContent+=id+' '+String(e)+'\\n'}pos++;el('bar').value=pos;el('status').textContent=pos+'/'+ids.length+' | concluídos '+ok+' | falhas '+fail;}busy=false;el('start').disabled=false;};</script>""",ids=[str(r[0]) for r in rows],total=sum(r[2] or 0 for r in rows),money=money,year=year,pending=pending,month=request.args.get("month",""))
 
 @app.post("/auditoria/franquias/reprocessar")
 def reprocess_franchise():
@@ -410,7 +446,7 @@ def reprocess_franchise():
                     row["plate"]=db.execute(text("SELECT plate FROM fleet WHERE vehicle_id=:id"),{"id":row["vehicle_id"]}).scalar() or ""
                 db.execute(text("DELETE FROM revenue WHERE billing_id=:id"),{"id":bid})
                 db.execute(statement,rows)
-            return jsonify(status="gravado",parcelas=sum("-rateio-" in r["item_id"] for r in rows),sem_veiculo=sum("-rateio-" in r["item_id"] and not r["vehicle_id"] for r in rows),audit=audit)
+            return jsonify(status="gravado",**franchise_summary(bid),audit=audit)
         except Exception as exc:
             return jsonify(status="erro",tipo=type(exc).__name__),502
 
