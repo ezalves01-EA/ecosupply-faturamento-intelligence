@@ -362,6 +362,11 @@
       "id": "115",
       "place_number": "UOT-4D65",
       "vehicle_type": "ROLLON"
+    },
+    {
+      "id": "96",
+      "place_number": "FRS-4E96",
+      "vehicle_type": "BAÚ"
     }
   ]
 }
