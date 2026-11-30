@@ -23,7 +23,7 @@ NUMERIC = {"collected", "quantity", "amount"}
 FILTERS = ["branch", "state", "city", "plate", "driver", "transporter", "origin", "product", "service"]
 PLATE_RAW = "regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g')"
 PLATE_SQL = "CASE WHEN regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') ~ '^[A-Z]{3}[0-9]{4}$' THEN substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),1,4)||translate(substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),5,1),'0123456789','ABCDEFGHIJ')||substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),6,2) ELSE regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') END"
-TYPE_SQL = "COALESCE(NULLIF(fc.vehicle_type,''),NULLIF(fi.vehicle_type,''),NULLIF(fp.vehicle_type,'Não classificado'),NULLIF(f.vehicle_type,''),'Não classificado')"
+TYPE_SQL = "CASE WHEN r.vehicle_id IN ('86','98') OR ("+PLATE_SQL+")='RWE2C57' THEN 'HIDRO' ELSE COALESCE(NULLIF(fc.vehicle_type,''),NULLIF(fi.vehicle_type,''),NULLIF(fp.vehicle_type,'Não classificado'),NULLIF(f.vehicle_type,''),'Não classificado') END"
 FAMILY_SQL = "CASE WHEN UPPER("+TYPE_SQL+") LIKE 'BAÚ%' OR UPPER("+TYPE_SQL+") LIKE 'BAU%' THEN 'BAÚ' WHEN UPPER("+TYPE_SQL+") LIKE 'HIDRO%' THEN 'HIDRO' WHEN UPPER("+TYPE_SQL+") LIKE 'GRANELEIRO%' THEN 'GRANELEIRO' WHEN UPPER("+TYPE_SQL+") LIKE 'ROLLON%' OR UPPER("+TYPE_SQL+") LIKE 'ROLL ON%' THEN 'ROLLON' ELSE 'Não classificado' END"
 DIMS = {
     "city": "COALESCE(NULLIF(r.city,''),'Não identificada')",
