@@ -113,19 +113,37 @@ def build(client,bills,fields,progress):
                 row.update(item_id=str(i["id"]),billing_id=str(b["id"]),bm_id=str(bm["id"]),billing_date=str(b["registed_at"])[:10],due_date=str(b.get("due_date") or "")[:10],branch=name(b.get("company")),client=name(b.get("client")),generator=name(g),city=name(city),state=str(uf)[:5],origin=name(i.get("origin")),product=name(residue.get("name") or residue.get("nome") or (str(i.get("description") or "").split(" - ",1)[1] if " - " in str(i.get("description") or "") and "FRANQUIA" not in str(i.get("description") or "").upper() else "")),service=name(i.get("description")),unit=str(unit),collected=collected,quantity=dec(i.get("quantity")),amount=amount,vehicle_id=str(s.get("vehicle_id") or ""),driver=name(driver),transporter=str(s.get("transporter_id") or ""),schedule_id=str(sid or ""),collect_id=str(i.get("collect_id") or ""),scheduled_date=str(s.get("schedule_date") or "")[:10],attendance_start=str(s.get("start_attendance") or s.get("start_at") or ""),attendance_end=end,operation_date=end[:10])
                 bm_rows.append(row)
                 rows.append(row)
-            linked=[r for r in bm_rows if r["schedule_id"] and r["vehicle_id"]]
-            dimensions=("vehicle_id","city","state","driver","transporter","generator","operation_date","schedule_id","scheduled_date","attendance_start","attendance_end")
-            for row in bm_rows:
+            dimensions=("vehicle_id","plate","city","state","driver","transporter","generator","operation_date","schedule_id","scheduled_date","attendance_start","attendance_end")
+            # Rateio por volume real, sem duplicar volume ou quantidade.
+            # Unidades diferentes nunca são somadas para formar um peso.
+            for row in list(bm_rows):
                 if "FRANQUIA" not in row["service"].upper() or row["vehicle_id"]:continue
-                candidates=[r for r in bm_rows if r is not row and "FRANQUIA" not in r["service"].upper()]
-                if linked and len(candidates)==len(linked) and len({r["vehicle_id"] for r in linked})==1:
-                    for field in dimensions:
-                        vals={r[field] for r in linked}
-                        if len(vals)==1:row[field]=next(iter(vals))
-                    row["product"]="Franquia — múltiplos resíduos"
-                else:
-                    warnings.append("Franquia sem atribuição segura: "+row["item_id"])
+                candidates=[r for r in bm_rows if r is not row and r["origin"].strip().upper()=="COLETA" and "FRANQUIA" not in r["service"].upper() and r["collected"]>0]
+                units={r["unit"].strip().upper() for r in candidates}
+                if not candidates or len(units)!=1 or not next(iter(units)):
+                    warnings.append("Franquia sem base de volume homogênea: "+row["item_id"])
                     row["product"]="Franquia — sem atribuição operacional"
+                    continue
+                total_volume=sum((r["collected"] for r in candidates),Decimal(0))
+                original=row["amount"]
+                remaining=original
+                allocations=[]
+                for idx,c in enumerate(candidates):
+                    share=remaining if idx==len(candidates)-1 else (original*c["collected"]/total_volume).quantize(Decimal("0.01"))
+                    remaining-=share
+                    part=row.copy()
+                    part.update(item_id=row["item_id"]+"-rateio-"+str(idx+1),amount=share,collected=Decimal(0),quantity=Decimal(0),product="Franquia — rateio por volume")
+                    for field in dimensions:part[field]=c[field]
+                    if not c["schedule_id"] or not c["vehicle_id"]:
+                        part["vehicle_id"]=""
+                        part["plate"]=""
+                        part["product"]="Franquia — sem atribuição operacional"
+                    allocations.append(part)
+                bm_rows.remove(row)
+                rows.remove(row)
+                bm_rows.extend(allocations)
+                rows.extend(allocations)
+                warnings.append("Franquia rateada por volume: "+row["item_id"]+" / "+str(len(allocations))+" parcelas")
             # Serviços complementares herdam somente dimensões consensuais
             # dos itens operacionais do mesmo BM, sem copiar volume ou coleta.
             operational=[r for r in bm_rows if r["origin"].strip().upper()=="COLETA" and "FRANQUIA" not in r["service"].upper()]
