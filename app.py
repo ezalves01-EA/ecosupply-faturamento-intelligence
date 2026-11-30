@@ -299,7 +299,7 @@ def audit_modality():
     condition=origin+" NOT IN ('VENDA','COLETA','SERVIÇO','SERVICO')" if kind=="origin" else "("+origin+"='COLETA' OR ("+origin+" IN ('SERVIÇO','SERVICO') AND COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>''))) AND ("+FAMILY_SQL+")='Não classificado'"
     with engine.connect() as db:
         rows=db.execute(text("SELECT r.billing_id,r.bm_id,r.branch,r.client,r.origin,r.service,r.plate,r.vehicle_id,f.plate,f.vehicle_type,fp.vehicle_type,fc.vehicle_type,fi.vehicle_type,r.schedule_id,r.amount"+base_query(where)+" AND "+condition+" ORDER BY r.amount DESC"),params).all()
-    return render_template_string("""<meta charset="utf-8"><h1>Auditoria de modalidades</h1><a href="/faturamento-tipo">Voltar</a><p>{{rows|length}} itens — {{money(total)}}</p>{% if kind=='vehicle' %}<button id="retry">Consultar veículos pendentes no SISGR</button><pre id="progress"></pre><script>document.getElementById('retry').onclick=async function(){this.disabled=true;const ids={{ids|tojson}},p=document.getElementById('progress');for(let i=0;i<ids.length;i++){try{let r=await fetch('/auditoria/veiculos/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ids[i]})}),j=await r.json();p.textContent+=(i+1)+'/'+ids.length+' ID '+ids[i]+': '+(j.error||j.plate+' '+j.tipo)+'\\n'}catch(e){p.textContent+=String(e)+'\\n'}}this.disabled=false;};</script>{% endif %}<table border="1" cellpadding="6"><tr>{% for h in ['Faturamento','BM','Filial','Cliente','Origem','Serviço','Placa original','ID veículo','Placa cadastro','Tipo por ID','Tipo por placa','Tipo custos por placa','Tipo custos por ID','Agendamento','Valor'] %}<th>{{h}}</th>{% endfor %}</tr>{% for row in rows %}<tr>{% for v in row %}<td>{{money(v) if loop.last else v or '—'}}</td>{% endfor %}</tr>{% endfor %}</table>""",rows=rows,total=sum(r[-1] or 0 for r in rows),money=money,kind=kind,ids=sorted({str(r[7]) for r in rows if r[7]}))
+    return render_template_string("""<meta charset="utf-8"><h1>Auditoria de modalidades</h1><a href="/faturamento-tipo">Voltar</a> | <a href="/auditoria/franquias">Reprocessar franquias históricas</a><p>{{rows|length}} itens — {{money(total)}}</p>{% if kind=='vehicle' %}<button id="retry">Consultar veículos pendentes no SISGR</button><pre id="progress"></pre><script>document.getElementById('retry').onclick=async function(){this.disabled=true;const ids={{ids|tojson}},p=document.getElementById('progress');for(let i=0;i<ids.length;i++){try{let r=await fetch('/auditoria/veiculos/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ids[i]})}),j=await r.json();p.textContent+=(i+1)+'/'+ids.length+' ID '+ids[i]+': '+(j.error||j.plate+' '+j.tipo)+'\\n'}catch(e){p.textContent+=String(e)+'\\n'}}this.disabled=false;};</script>{% endif %}<table border="1" cellpadding="6"><tr>{% for h in ['Faturamento','BM','Filial','Cliente','Origem','Serviço','Placa original','ID veículo','Placa cadastro','Tipo por ID','Tipo por placa','Tipo custos por placa','Tipo custos por ID','Agendamento','Valor'] %}<th>{{h}}</th>{% endfor %}</tr>{% for row in rows %}<tr>{% for v in row %}<td>{{money(v) if loop.last else v or '—'}}</td>{% endfor %}</tr>{% endfor %}</table>""",rows=rows,total=sum(r[-1] or 0 for r in rows),money=money,kind=kind,ids=sorted({str(r[7]) for r in rows if r[7]}))
 
 @app.post("/auditoria/veiculos/reprocessar")
 def reprocess_vehicle():
@@ -374,6 +374,41 @@ def reprocess_city():
                 db.execute(text("DELETE FROM revenue WHERE billing_id=:id"),{"id":bid})
                 db.execute(statement,rows)
             return jsonify(status="gravado",sem_cidade=sum(not r["city"] for r in rows),audit=audit)
+        except Exception as exc:
+            return jsonify(status="erro",tipo=type(exc).__name__),502
+
+@app.get("/auditoria/franquias")
+def franchise_audit():
+    where,params,year=conditions()
+    with engine.connect() as db:
+        rows=db.execute(text("SELECT r.billing_id,COUNT(*),SUM(r.amount)"+base_query(where)+" AND UPPER(COALESCE(r.service,'')) LIKE '%FRANQUIA%' AND r.item_id NOT LIKE '%-rateio-%' GROUP BY 1 ORDER BY 1"),params).all()
+    return render_template_string("""<meta charset="utf-8"><h1>Reprocessamento de franquias</h1><a href="/faturamento-tipo">Voltar</a><form><label>Ano <input name="year" value="{{year}}"></label><label>Mês <input name="month" value="{{month}}" placeholder="01 a 12"></label><button>Filtrar</button></form><p>{{ids|length}} faturamentos candidatos — {{money(total)}} em itens de franquia.</p><p>Processamento sequencial. Mantenha esta página aberta. Faturamentos com falhas permanecem intactos.</p><button id="start">Reprocessar franquias</button> <button id="pause">Pausar</button><progress id="bar" max="{{ids|length or 1}}" value="0"></progress><p id="status"></p><pre id="log" style="white-space:pre-wrap"></pre><script>const ids={{ids|tojson}};let pos=0,run=false,busy=false,ok=0,fail=0;const el=id=>document.getElementById(id);el('pause').onclick=()=>{run=false};el('start').onclick=async()=>{if(busy)return;busy=true;run=true;el('start').disabled=true;while(run&&pos<ids.length){let id=ids[pos];try{let r=await fetch('/auditoria/franquias/reprocessar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}),j=await r.json();if(j.status==='gravado'||j.status==='ignorado')ok++;else fail++;el('log').textContent+=id+' '+j.status+' '+(j.parcelas===undefined?'':j.parcelas+' parcelas; '+j.sem_veiculo+' sem veículo')+' '+(j.status==='pendente'?JSON.stringify(j.audit):j.tipo||'')+'\\n'}catch(e){fail++;el('log').textContent+=id+' '+String(e)+'\\n'}pos++;el('bar').value=pos;el('status').textContent=pos+'/'+ids.length+' | concluídos '+ok+' | falhas '+fail;}busy=false;el('start').disabled=false;};</script>""",ids=[str(r[0]) for r in rows],total=sum(r[2] or 0 for r in rows),money=money,year=year,month=request.args.get("month",""))
+
+@app.post("/auditoria/franquias/reprocessar")
+def reprocess_franchise():
+    from sisgr_sync import Client,build
+    from sisgr_month import slots
+    bid=str((request.get_json(silent=True) or {}).get("id",""))
+    if not bid.isdigit():return jsonify(status="erro",motivo="ID inválido"),400
+    with slots:
+        try:
+            with engine.connect() as db:
+                if not db.execute(text("SELECT 1 FROM revenue WHERE billing_id=:id AND UPPER(COALESCE(service,'')) LIKE '%FRANQUIA%' AND item_id NOT LIKE '%-rateio-%' LIMIT 1"),{"id":bid}).scalar():
+                    return jsonify(status="ignorado")
+            client=Client()
+            bill=client.detail("billing",bid)
+            rows,audit=build(client,[bill],FIELDS,lambda n,t:None)
+            if not rows or audit["issues"] or abs(Decimal(audit["bm_total"])-Decimal(audit["item_total"]))>Decimal("0.01"):
+                return jsonify(status="pendente",audit=audit)
+            statement=text("INSERT INTO revenue ("+",".join(FIELDS)+") VALUES ("+",".join(":"+f for f in FIELDS)+") ON CONFLICT(item_id) DO UPDATE SET "+",".join(f+"=excluded."+f for f in FIELDS[1:]))
+            with engine.begin() as db:
+                if engine.dialect.name=="postgresql":
+                    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:id))"),{"id":bid})
+                for row in rows:
+                    row["plate"]=db.execute(text("SELECT plate FROM fleet WHERE vehicle_id=:id"),{"id":row["vehicle_id"]}).scalar() or ""
+                db.execute(text("DELETE FROM revenue WHERE billing_id=:id"),{"id":bid})
+                db.execute(statement,rows)
+            return jsonify(status="gravado",parcelas=sum("-rateio-" in r["item_id"] for r in rows),sem_veiculo=sum("-rateio-" in r["item_id"] and not r["vehicle_id"] for r in rows),audit=audit)
         except Exception as exc:
             return jsonify(status="erro",tipo=type(exc).__name__),502
 
