@@ -21,12 +21,13 @@ FIELDS = ["item_id", "billing_id", "bm_id", "billing_date", "operation_date",
           "vehicle_id", "plate", "driver", "transporter", "schedule_id", "collect_id", "scheduled_date", "attendance_start", "attendance_end", "due_date"]
 NUMERIC = {"collected", "quantity", "amount"}
 FILTERS = ["branch", "state", "city", "plate", "driver", "transporter", "origin", "product", "service"]
+MANUAL_SMF = "r.bm_id IN ('100538','100524','100969','100966','100905','100493','100494','100457','100900','100567','100511','100523','100491','100481','100539','100501','100542','100485','100460','100579','100499','100527','100564','100522','100979','100554','100507','100895','100897','100526','100529','100531','100471','100540','100525','100559','100557','100465','100477','100551','100562','100502','100896','100975','100469','100479','100489','100484','100541','100532','100560','100553','100971','100545','100968','100459','100546','100537','100548','100533','100575','100543','100476','100518','100965','100563','100576','100570','100475','100513','100486','100500','100449','100568','100967','100468','100473','100578','100550','100488','100512','100482','100495','100521','100561','100572','100549','100487','100970','100463','100450','100901','100467','100552','100464','100453','100506','100510','100528','100573','100898','100448','100569','100574','100505','100498','100972','100480','100503','100461','100520','100451','100462','100536','100556','100571','100458','100544','100474','100504','100973','100492','100547','100899','100565','100483','100490','100519','100508','100496','100978','100577','100903','100530','100904','100902','100456','100534','100466','100976','100478','100974','100535') AND r.billing_date LIKE '2026-09-%' AND UPPER(TRIM(r.service))='COBRANÇA DE MENSALIDADE DE SETEMBRO' AND UPPER(TRIM(r.origin)) IN ('SERVIÇO','SERVICO') AND COALESCE(r.schedule_id,'')=''"
 PLATE_RAW = "regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g')"
 PLATE_SQL = "CASE WHEN regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') ~ '^[A-Z]{3}[0-9]{4}$' THEN substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),1,4)||translate(substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),5,1),'0123456789','ABCDEFGHIJ')||substr(regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g'),6,2) ELSE regexp_replace(UPPER(COALESCE(r.plate,'')),'[^A-Z0-9]','','g') END"
 def valid_type_sql(expr):
     return "CASE WHEN UPPER(TRIM(COALESCE("+expr+",''))) NOT LIKE '%/%' AND (UPPER("+expr+") LIKE 'BAÚ%' OR UPPER("+expr+") LIKE 'BAU%' OR UPPER("+expr+") LIKE 'HIDRO%' OR UPPER("+expr+") LIKE 'GRANELEIRO%' OR UPPER("+expr+") LIKE 'ROLLON%' OR UPPER("+expr+") LIKE 'ROLL ON%') THEN "+expr+" END"
 
-TYPE_SQL = "CASE WHEN r.vehicle_id IN ('86','98') OR ("+PLATE_SQL+")='RWE2C57' OR f.plate='RWE2C57' THEN 'HIDRO' ELSE COALESCE("+",".join(valid_type_sql(x) for x in ("fc.vehicle_type","fi.vehicle_type","fp.vehicle_type","f.vehicle_type"))+",'Não classificado') END"
+TYPE_SQL = "CASE WHEN ("+MANUAL_SMF+") THEN 'HIDRO COM JULIETA' WHEN r.vehicle_id IN ('86','98') OR ("+PLATE_SQL+")='RWE2C57' OR f.plate='RWE2C57' THEN 'HIDRO' ELSE COALESCE("+",".join(valid_type_sql(x) for x in ("fc.vehicle_type","fi.vehicle_type","fp.vehicle_type","f.vehicle_type"))+",'Não classificado') END"
 FAMILY_SQL = "CASE WHEN UPPER("+TYPE_SQL+") LIKE 'BAÚ%' OR UPPER("+TYPE_SQL+") LIKE 'BAU%' THEN 'BAÚ' WHEN UPPER("+TYPE_SQL+") LIKE 'HIDRO%' THEN 'HIDRO' WHEN UPPER("+TYPE_SQL+") LIKE 'GRANELEIRO%' THEN 'GRANELEIRO' WHEN UPPER("+TYPE_SQL+") LIKE 'ROLLON%' OR UPPER("+TYPE_SQL+") LIKE 'ROLL ON%' THEN 'ROLLON' ELSE 'Não classificado' END"
 DIMS = {
     "city": "COALESCE(NULLIF(r.city,''),'Não identificada')",
@@ -38,7 +39,7 @@ DIMS = {
     "origin": "COALESCE(NULLIF(r.origin,''),'Não identificada')",
     "product": "COALESCE(NULLIF(r.product,''),'Não identificado')",
     "service": "COALESCE(NULLIF(r.service,''),'Não identificado')",
-    "plate": "COALESCE(NULLIF(("+PLATE_SQL+"),''),NULLIF(f.plate,''),'Sem vínculo')",
+    "plate": "CASE WHEN ("+MANUAL_SMF+") THEN 'SMF3E08' ELSE COALESCE(NULLIF(("+PLATE_SQL+"),''),NULLIF(f.plate,''),'Sem vínculo') END",
     "vehicle_type": TYPE_SQL,
     "driver": "COALESCE(NULLIF(r.driver,''),'Sem vínculo')",
     "transporter": "CASE (CASE WHEN r.transporter IN ('1','2','3','6') THEN '6' ELSE r.transporter END) WHEN '5' THEN '5 · ECOSUPPLY RECICLADORA LTDA.' WHEN '6' THEN '6 · ECOSUPPLY RECICLADORA DO NORTE LTDA.' ELSE COALESCE(NULLIF(r.transporter,''),'Sem vínculo') END",
@@ -260,7 +261,7 @@ def revenue_types():
     where,params,year=conditions()
     origin="CASE UPPER(TRIM(COALESCE(r.origin,''))) WHEN 'VENDA' THEN 'Venda' WHEN 'COLETA' THEN 'Coleta' WHEN 'SERVIÇO' THEN 'Serviço' WHEN 'SERVICO' THEN 'Serviço' ELSE 'Placa terceira' END"
     branch="CASE UPPER(TRIM("+DIMS["branch"]+")) WHEN 'ECOSUPPLY RECICLADORA LTDA.' THEN 'Cuiabá' WHEN 'ECOSUPPLY RECICLADORA LTDA' THEN 'Cuiabá' WHEN 'ECOSUPPLY RECICLADORA DO NORTE LTDA.' THEN 'Sinop' ELSE "+DIMS["branch"]+" END"
-    activity="CASE WHEN ("+origin+")='Coleta' OR (("+origin+")='Serviço' AND COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>'')) THEN 'Operacional — ' || "+FAMILY_SQL+" ELSE "+origin+" END"
+    activity="CASE WHEN ("+MANUAL_SMF+") THEN 'Operacional — HIDRO' WHEN ("+origin+")='Coleta' OR (("+origin+")='Serviço' AND COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>'')) THEN 'Operacional — ' || "+FAMILY_SQL+" ELSE "+origin+" END"
     with engine.connect() as db:
         rows=db.execute(text("SELECT substr(r.billing_date,6,2),"+branch+","+origin+","+activity+",SUM(r.amount)"+base_query(where)+" GROUP BY 1,2,3,4"),params).all()
         options={field:[r[0] for r in db.execute(text("SELECT DISTINCT "+field+" FROM revenue WHERE "+field+" IS NOT NULL AND "+field+"<>'' ORDER BY 1 LIMIT 400"))] for field in FILTERS}
@@ -294,7 +295,7 @@ def revenue_types():
 @app.get("/auditoria/servicos")
 def audit_services():
     where,params,year=conditions()
-    base=base_query(where)+" AND UPPER(TRIM(COALESCE(r.origin,''))) IN ('SERVIÇO','SERVICO') AND NOT (COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>''))"
+    base=base_query(where)+" AND NOT ("+MANUAL_SMF+") AND UPPER(TRIM(COALESCE(r.origin,''))) IN ('SERVIÇO','SERVICO') AND NOT (COALESCE(r.schedule_id,'')<>'' AND (COALESCE(r.plate,'')<>'' OR COALESCE(f.plate,'')<>''))"
     reason="CASE WHEN COALESCE(r.schedule_id,'')='' THEN 'Sem agendamento' ELSE 'Agendamento sem placa' END"
     with engine.connect() as db:
         summary=db.execute(text("SELECT "+DIMS["service"]+","+reason+",COUNT(*),SUM(r.amount)"+base+" GROUP BY 1,2 ORDER BY 4 DESC"),params).all()
